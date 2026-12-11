@@ -1,0 +1,4 @@
+# Pinned upstream source (MIT). Run `python scripts/pin_upstream.py` once, then commit.
+repo=https://github.com/lcy362/agnes-video-generator.git
+branch=master
+sha=UNPINNED

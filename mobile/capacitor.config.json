@@ -1,0 +1,15 @@
+{
+  "appId": "com.aliacinestudio.app",
+  "appName": "Aliacine Studio",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

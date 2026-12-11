@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src *; img-src 'self' data:">
+<title>Aliacine Studio</title>
+<style>
+  :root {
+    --bench: #e9edf1;
+    --panel: #f7f9fb;
+    --ink: #0f1b2d;
+    --slate: #4b5a73;
+    --rule: #c5cdd9;
+    --focus: #1f4fd8;
+    --lamp-idle: #98a2b3;
+    --lamp-wait: #e8a100;
+    --lamp-ok: #19a974;
+    --lamp-bad: #d6362f;
+    --btn-bg: #0f1b2d;
+    --btn-ink: #f7f9fb;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bench: #0b1018;
+      --panel: #131b27;
+      --ink: #e7edf5;
+      --slate: #9aa8bf;
+      --rule: #263246;
+      --focus: #7fa2ff;
+      --btn-bg: #e7edf5;
+      --btn-ink: #0b1018;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bench);
+    color: var(--ink);
+    font: 16px/1.5 var(--sans);
+    padding: max(24px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right))
+             max(24px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 30rem; margin: 0 auto; }
+  h1 {
+    font: 700 2.1rem/1.1 var(--serif);
+    letter-spacing: -0.01em;
+    margin: 12vh 0 .5rem;
+  }
+  .lede { color: var(--slate); margin: 0 0 2rem; max-width: 24rem; }
+
+  .lamp-row { display: flex; align-items: center; gap: .75rem; min-height: 2rem; margin-bottom: 1rem; }
+  .lamp {
+    flex: none; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--lamp-idle);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--lamp-idle) 22%, transparent);
+    transition: background .2s, box-shadow .2s;
+  }
+  .lamp[data-state="wait"] { background: var(--lamp-wait); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lamp-wait) 28%, transparent); }
+  .lamp[data-state="ok"]   { background: var(--lamp-ok);   box-shadow: 0 0 10px 3px color-mix(in srgb, var(--lamp-ok) 45%, transparent); }
+  .lamp[data-state="bad"]  { background: var(--lamp-bad);  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lamp-bad) 28%, transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .lamp[data-state="wait"] { animation: pulse 1s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+  }
+  #status { margin: 0; font-size: .95rem; }
+
+  form { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 1.25rem; }
+  label { display: block; font-weight: 600; margin-bottom: .3rem; }
+  .hint { display: block; color: var(--slate); font-size: .85rem; font-weight: 400; }
+  input {
+    width: 100%; min-height: 48px; margin: 0 0 1.1rem; padding: .6rem .8rem;
+    font: inherit; color: var(--ink); background: var(--bench);
+    border: 1px solid var(--rule); border-radius: 8px;
+  }
+  input:focus-visible, button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  button {
+    width: 100%; min-height: 48px; font: 600 1rem var(--sans); cursor: pointer;
+    background: var(--btn-bg); color: var(--btn-ink); border: 0; border-radius: 8px;
+  }
+  button[disabled] { opacity: .6; cursor: progress; }
+  button.quiet { background: transparent; color: var(--ink); border: 1px solid var(--rule); margin-top: .75rem; }
+
+  #saved { margin-top: 1rem; }
+  #saved[hidden] { display: none; }
+  details { margin-top: 2rem; color: var(--slate); font-size: .92rem; }
+  summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ink); font-weight: 600; }
+  code { font: .88em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--panel); border: 1px solid var(--rule); border-radius: 5px; padding: .1em .4em; color: var(--ink); }
+  ol { padding-left: 1.2rem; margin: .5rem 0 0; }
+  li { margin-bottom: .4rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Aliacine Studio</h1>
+  <p class="lede">Connect to the computer that makes your videos.</p>
+
+  <div class="lamp-row">
+    <span id="lamp" class="lamp" data-state="idle" aria-hidden="true"></span>
+    <p id="status" role="status" aria-live="polite">Not connected</p>
+  </div>
+
+  <form id="connect" novalidate>
+    <label for="addr">Server address
+      <span class="hint">Example: 192.168.1.20:8765</span>
+    </label>
+    <input id="addr" name="addr" type="text" inputmode="url" autocomplete="off"
+           autocapitalize="off" autocorrect="off" spellcheck="false">
+
+    <label for="code">Access code
+      <span class="hint">Leave empty if the server does not ask for one</span>
+    </label>
+    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+    <button id="go" type="submit">Connect</button>
+    <div id="saved" hidden>
+      <button id="reopen" class="quiet" type="button"></button>
+    </div>
+  </form>
+
+  <details>
+    <summary>Set up the server on your computer</summary>
+    <ol>
+      <li>Start it with <code>aliacinestudio.exe --lan</code>.</li>
+      <li>Copy the phone address and access code it prints.</li>
+      <li>Keep your phone on the same Wi-Fi network as the computer.</li>
+    </ol>
+  </details>
+</main>
+
+<script>
+(function () {
+  var KEY = "aliacine.server";
+  var $ = function (id) { return document.getElementById(id); };
+  var lamp = $("lamp"), statusEl = $("status"), go = $("go");
+
+  function setState(state, text) {
+    lamp.dataset.state = state;
+    statusEl.textContent = text;
+  }
+  function withTimeout(promise, ms) {
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) { setTimeout(function () { reject(new Error("timeout")); }, ms); })
+    ]);
+  }
+  function normalize(raw) {
+    var v = raw.trim();
+    if (!v) throw new Error("Enter your server address, for example 192.168.1.20:8765.");
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = "http://" + v;
+    var u;
+    try { u = new URL(v); } catch (e) { throw new Error("That address is not valid. Try 192.168.1.20:8765."); }
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Use an http:// or https:// address.");
+    if (u.username || u.password) throw new Error("Remove the username and password from the address.");
+    return u.origin;
+  }
+  function load() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+  function save(origin) { try { localStorage.setItem(KEY, origin); } catch (e) { /* storage may be unavailable */ } }
+
+  function reachable(origin) {
+    return withTimeout(fetch(origin + "/api/health"), 6000).then(function (r) { return r.ok; });
+  }
+  function open(origin, code) {
+    var suffix = code ? "?token=" + encodeURIComponent(code) : "";
+    window.location.assign(origin + "/" + suffix);
+  }
+  function explain(err, origin) {
+    if (err && err.message === "not-compatible") return "Something answered at " + new URL(origin).host + ", but it is not a compatible server.";
+    return "No answer from " + new URL(origin).host + ". Check that the server is running with --lan and that both devices share a network.";
+  }
+
+  $("connect").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var origin, code = $("code").value.trim();
+    try { origin = normalize($("addr").value); }
+    catch (e) { setState("bad", e.message); $("addr").focus(); return; }
+
+    go.disabled = true;
+    setState("wait", "Checking " + new URL(origin).host + "…");
+    reachable(origin)
+      .then(function (ok) {
+        if (!ok) throw new Error("not-compatible");
+        var headers = code ? { "X-Studio-Token": code } : {};
+        return withTimeout(fetch(origin + "/", { headers: headers }), 6000);
+      })
+      .then(function (home) {
+        if (home.status === 401) {
+          setState("bad", code ? "The server did not accept that access code." : "This server needs an access code. It is printed in the console when the server starts.");
+          $("code").focus();
+          return;
+        }
+        save(origin);
+        $("code").value = "";
+        setState("ok", "Connected. Opening…");
+        open(origin, code);
+      })
+      .catch(function (err) { setState("bad", explain(err, origin)); })
+      .then(function () { go.disabled = false; });
+  });
+
+  var saved = load();
+  if (saved) {
+    $("addr").value = saved.replace(/^https?:\/\//, "");
+    $("saved").hidden = false;
+    $("reopen").textContent = "Reopen " + new URL(saved).host;
+    $("reopen").addEventListener("click", function () {
+      setState("wait", "Checking " + new URL(saved).host + "…");
+      reachable(saved)
+        .then(function (ok) { if (!ok) throw new Error("not-compatible"); setState("ok", "Connected. Opening…"); open(saved, ""); })
+        .catch(function (err) { setState("bad", explain(err, saved)); });
+    });
+    setState("wait", "Looking for " + new URL(saved).host + "…");
+    reachable(saved)
+      .then(function (ok) { setState(ok ? "ok" : "bad", ok ? new URL(saved).host + " is online" : "Last server did not respond as expected"); })
+      .catch(function () { setState("bad", new URL(saved).host + " is not reachable right now"); });
+  }
+})();
+</script>
+</body>
+</html>

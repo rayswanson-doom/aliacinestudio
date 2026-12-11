@@ -1,0 +1,2 @@
+# Build-time tooling only. Runtime dependencies come from the pinned upstream requirements.txt.
+pyinstaller>=6.10,<7
