@@ -369,4 +369,36 @@ def _run_main(argv=None) -> int:
     server = uvicorn.Server(uvicorn.Config(app, host=policy.host, port=policy.port, log_level="info"))
     original_handle_exit = server.handle_exit
 
-    def handle_exit(sig, frame):  # mirrors upstream's two-stage Ctrl+
+    def handle_exit(sig, frame):
+        # Mirrors upstream's two-stage Ctrl+C shutdown behavior.
+        if shutdown_event.is_set():
+            log.warning("Force exiting...")
+            os._exit(1)
+        log.info("Shutting down gracefully (Ctrl+C again to force)...")
+        shutdown_event.set()
+        original_handle_exit(sig, frame)
+
+    server.handle_exit = handle_exit
+    server.run()
+    return 0
+
+
+def main(argv=None) -> int:
+    multiprocessing.freeze_support()
+    _configure_streams()
+    data_dir: Path | None = None
+    try:
+        try:
+            data_dir = paths.default_data_dir()
+        except Exception:  # noqa: BLE001
+            data_dir = None
+        return _run_main(argv)
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001
+        _record_crash(data_dir, exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
