@@ -137,6 +137,14 @@ def bundle_leaks():
     return found
 
 
+def _extract_raw_path(route) -> str:
+    for attr in ("path", "path_format"):
+        val = getattr(route, attr, None)
+        if isinstance(val, str) and val:
+            return val
+    return ""
+
+
 def _collect_route_paths(routes_list, prefix: str = "", seen_apps: set[int] | None = None) -> set[str]:
     """Collect full route paths from FastAPI/Starlette routes, nested routers, and sub-apps."""
     if seen_apps is None:
@@ -145,11 +153,7 @@ def _collect_route_paths(routes_list, prefix: str = "", seen_apps: set[int] | No
     clean_prefix = "" if prefix in ("", "/") else prefix.rstrip("/")
 
     for route in routes_list or []:
-        raw_path = getattr(route, "path", None)
-        if not isinstance(raw_path, str):
-            raw_path = getattr(route, "path_format", "")
-        if not isinstance(raw_path, str):
-            raw_path = ""
+        raw_path = _extract_raw_path(route)
         full_path = f"{clean_prefix}/{raw_path.lstrip('/')}" if raw_path else (clean_prefix or "/")
         if not full_path.startswith("/"):
             full_path = "/" + full_path
@@ -186,6 +190,18 @@ def _collect_app_routes(app) -> set[str]:
     if app_routes:
         routes |= _collect_route_paths(app_routes, seen_apps=seen_apps)
     return routes
+
+
+def _describe_raw_routes(app) -> list[str]:
+    router = getattr(app, "router", None)
+    raw = getattr(router, "routes", None) if router is not None else getattr(app, "routes", None)
+    out = []
+    for idx, r in enumerate(raw or []):
+        out.append(
+            f"[{idx}] {type(r).__name__} path={getattr(r, 'path', None)!r} "
+            f"path_format={getattr(r, 'path_format', None)!r} name={getattr(r, 'name', None)!r}"
+        )
+    return out
 
 
 def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
@@ -359,9 +375,10 @@ def _run_main(argv=None) -> int:
             print(note, flush=True)
         if problems:
             sample_routes = sorted(routes)[:25]
+            raw_desc = _describe_raw_routes(app)[:12]
             print(
                 f"DEBUG app={type(app).__name__} router={type(getattr(app, 'router', None)).__name__} "
-                f"mount_diag=({mount_diag}) routes={sample_routes}",
+                f"mount_diag=({mount_diag}) routes={sample_routes} raw={raw_desc}",
                 flush=True,
             )
             print("CHECK FAILED: " + "; ".join(problems), flush=True)
