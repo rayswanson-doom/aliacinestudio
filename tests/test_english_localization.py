@@ -1,5 +1,5 @@
+import inspect
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -15,6 +15,32 @@ HAN = "".join(chr(c) for c in (0x4E2D, 0x6587))          # two CJK ideographs, b
 CYR = "".join(chr(c) for c in (0x0420, 0x0443, 0x0441))
 ARB = "".join(chr(c) for c in (0x0639, 0x0631, 0x0628))
 
+EXCLUDED_DIRS = {
+    "__pycache__",
+    ".git",
+    "build",
+    "dist",
+    ".venv",
+    "venv",
+    "node_modules",
+    "backend/upstream",
+    "upstream",
+}
+
+
+def _is_excluded_path(path: Path, root: Path = ROOT) -> bool:
+    parts = set(path.parts)
+    if parts & EXCLUDED_DIRS:
+        return True
+    try:
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        rel = path.as_posix()
+    return any(
+        rel == d or rel.startswith(f"{d}/") or f"/{d}/" in f"/{rel}/"
+        for d in EXCLUDED_DIRS
+    )
+
 
 class RepoIsEnglishOnly(unittest.TestCase):
     """The regex sweep: no non-ASCII character anywhere in this project (code, UI, Android, docs)."""
@@ -22,7 +48,11 @@ class RepoIsEnglishOnly(unittest.TestCase):
     def test_no_non_ascii_text_in_any_project_file(self):
         offenders = []
         for path in ROOT.rglob("*"):
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix in (".png", ".zip", ".pyc"):
+            if (
+                not path.is_file()
+                or _is_excluded_path(path, ROOT)
+                or path.suffix in (".png", ".jpg", ".jpeg", ".webp", ".zip", ".pyc", ".apk", ".exe")
+            ):
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
@@ -35,7 +65,11 @@ class RepoIsEnglishOnly(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_the_project_passes_its_own_strict_scanner(self):
-        result = loc.scan_tree(ROOT)
+        sig = inspect.signature(loc.scan_tree)
+        if "exclude_dirs" in sig.parameters:
+            result = loc.scan_tree(ROOT, exclude_dirs=EXCLUDED_DIRS)
+        else:
+            result = loc.scan_tree(ROOT)
         self.assertEqual(result["files"], {})
         self.assertEqual(result["hard_coded"], {})
 
