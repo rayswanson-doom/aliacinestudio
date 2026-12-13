@@ -196,31 +196,44 @@ def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
     return False
 
 
-def _mount_studio(app, data_dir: Path) -> None:
+def _mount_studio(app, data_dir: Path) -> str | None:
     from studio import routes as studio_routes
 
+    before_count = len(getattr(getattr(app, "router", app), "routes", []))
     studio_routes.mount(app, data_dir)
+    after_mount_count = len(getattr(getattr(app, "router", app), "routes", []))
     mounted = _collect_app_routes(app)
     if _has_any_route(mounted, ("/api/studio/capabilities",)) and _has_any_route(mounted, ("/studio/",)):
-        return
+        return None
 
+    fallback_err = None
     if hasattr(studio_routes, "build_routers") and hasattr(studio_routes, "StudioService"):
-        svc = studio_routes.StudioService(data_dir)
-        ui_dir = paths.resource_path("studio/ui")
-        api_router, ui_router = studio_routes.build_routers(svc, ui_dir)
-        target_router = getattr(app, "router", app)
-        before = len(getattr(target_router, "routes", []))
-        if hasattr(app, "include_router"):
-            app.include_router(api_router, prefix="/api/studio")
-            app.include_router(ui_router)
-        elif hasattr(target_router, "include_router"):
-            target_router.include_router(api_router, prefix="/api/studio")
-            target_router.include_router(ui_router)
-        route_list = getattr(target_router, "routes", None)
-        if isinstance(route_list, list) and len(route_list) > before:
-            added = route_list[before:]
-            del route_list[before:]
-            route_list[0:0] = added
+        try:
+            svc = studio_routes.StudioService(data_dir)
+            ui_dir = paths.resource_path("studio/ui")
+            api_router, ui_router = studio_routes.build_routers(svc, ui_dir)
+            target_router = getattr(app, "router", app)
+            before = len(getattr(target_router, "routes", []))
+            if hasattr(app, "include_router"):
+                app.include_router(api_router, prefix="/api/studio")
+                app.include_router(ui_router)
+            elif hasattr(target_router, "include_router"):
+                target_router.include_router(api_router, prefix="/api/studio")
+                target_router.include_router(ui_router)
+            route_list = getattr(target_router, "routes", None)
+            if isinstance(route_list, list) and len(route_list) > before:
+                added = route_list[before:]
+                del route_list[before:]
+                route_list[0:0] = added
+        except Exception as exc:  # noqa: BLE001
+            fallback_err = f"{type(exc).__name__}: {exc}"
+
+    after_fallback_count = len(getattr(getattr(app, "router", app), "routes", []))
+    return (
+        f"routes_mod={getattr(studio_routes, '__file__', '?')} "
+        f"before={before_count} after_mount={after_mount_count} after_fallback={after_fallback_count} "
+        f"fallback_err={fallback_err}"
+    )
 
 
 def wait_for_health(port: int, timeout: float = 60.0) -> bool:
@@ -298,9 +311,10 @@ def _run_main(argv=None) -> int:
 
     studio_on = os.environ.get("ALIACINE_STUDIO_UI", "on").strip().lower() not in ("off", "0", "false", "no")
     studio_error = None
+    mount_diag = None
     if studio_on:
         try:
-            _mount_studio(app, data_dir)
+            mount_diag = _mount_studio(app, data_dir)
         except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
             studio_error = f"{type(exc).__name__}: {exc}"
             log.error("Studio workspace could not be mounted: %s", studio_error)
@@ -345,60 +359,12 @@ def _run_main(argv=None) -> int:
             print(note, flush=True)
         if problems:
             sample_routes = sorted(routes)[:25]
-            print(f"DEBUG app={type(app).__name__} router={type(getattr(app, 'router', None)).__name__} routes={sample_routes}", flush=True)
+            print(
+                f"DEBUG app={type(app).__name__} router={type(getattr(app, 'router', None)).__name__} "
+                f"mount_diag=({mount_diag}) routes={sample_routes}",
+                flush=True,
+            )
             print("CHECK FAILED: " + "; ".join(problems), flush=True)
             return 1
         print(f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
-              f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]}, "
-              f"studio {'on' if studio_on else 'off'}, ui language {forced_lang or 'unchanged'})", flush=True)
-        return 0
-
-    token = None
-    if policy.lan or network.env_flag(os.environ, "ALIACINE_STUDIO_REQUIRE_TOKEN"):
-        token = auth.load_or_create_token(data_dir)
-        if hasattr(app, "add_middleware"):
-            app.add_middleware(auth.AccessTokenMiddleware, token=token)
-
-    open_url = print_banner(policy, token, args.studio, studio_on and not studio_error)
-    if not args.no_browser:
-        threading.Thread(target=open_browser_when_ready, args=(open_url, policy.port), daemon=True).start()
-
-    import uvicorn
-
-    log.info("Starting server on http://%s:%s", policy.host, policy.port)
-    server = uvicorn.Server(uvicorn.Config(app, host=policy.host, port=policy.port, log_level="info"))
-    original_handle_exit = server.handle_exit
-
-    def handle_exit(sig, frame):
-        # Mirrors upstream's two-stage Ctrl+C shutdown behavior.
-        if shutdown_event.is_set():
-            log.warning("Force exiting...")
-            os._exit(1)
-        log.info("Shutting down gracefully (Ctrl+C again to force)...")
-        shutdown_event.set()
-        original_handle_exit(sig, frame)
-
-    server.handle_exit = handle_exit
-    server.run()
-    return 0
-
-
-def main(argv=None) -> int:
-    multiprocessing.freeze_support()
-    _configure_streams()
-    data_dir: Path | None = None
-    try:
-        try:
-            data_dir = paths.default_data_dir()
-        except Exception:  # noqa: BLE001
-            data_dir = None
-        return _run_main(argv)
-    except SystemExit:
-        raise
-    except BaseException as exc:  # noqa: BLE001
-        _record_crash(data_dir, exc)
-        return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+              f"{len(redirected)} path constants redirected, ffprobe {shim_status
