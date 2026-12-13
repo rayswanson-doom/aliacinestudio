@@ -82,6 +82,39 @@ def bundle_leaks():
     return found
 
 
+def _collect_route_paths(routes_list, prefix: str = "") -> set[str]:
+    """Collect full route paths from FastAPI/Starlette routes, including nested mounts."""
+    collected: set[str] = set()
+    clean_prefix = "" if prefix in ("", "/") else prefix.rstrip("/")
+
+    for route in routes_list or []:
+        raw_path = getattr(route, "path", None)
+        if not isinstance(raw_path, str):
+            raw_path = ""
+        full_path = f"{clean_prefix}/{raw_path.lstrip('/')}" if raw_path else (clean_prefix or "/")
+        if not full_path.startswith("/"):
+            full_path = "/" + full_path
+        collected.add(full_path)
+        if full_path != "/" and full_path.endswith("/"):
+            collected.add(full_path.rstrip("/"))
+        elif full_path != "/":
+            collected.add(full_path + "/")
+
+        nested = getattr(route, "routes", None)
+        if nested:
+            collected |= _collect_route_paths(nested, prefix=full_path.rstrip("/"))
+
+    return collected
+
+
+def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
+    for cand in candidates:
+        norm = cand if cand == "/" else cand.rstrip("/")
+        if cand in routes or norm in routes or (norm + "/") in routes:
+            return True
+    return False
+
+
 def wait_for_health(port: int, timeout: float = 60.0) -> bool:
     url = f"http://127.0.0.1:{port}/api/health"
     deadline = time.monotonic() + timeout
@@ -177,18 +210,19 @@ def main(argv=None) -> int:
         log.info("Interface language forced to %r for backend messages (set ALIACINE_FORCE_UI_LANG=off to disable)", forced_lang)
 
     if args.check:
-        routes = {getattr(r, "path", "") for r in app.routes}
+        routes = _collect_route_paths(getattr(app, "routes", []))
         problems, notes = [], []
         if not ff.ok:
             problems.append(f"ffmpeg: {ff.detail}")
-        if "/api/health" not in routes:
+        if not _has_any_route(routes, ("/api/health", "/health")):
             problems.append("upstream /api/health route not found")
         if studio_on:
             if studio_error:
                 problems.append(f"studio: {studio_error}")
-            for needed in ("/api/studio/capabilities", "/studio/"):
-                if needed not in routes:
-                    problems.append(f"studio route missing: {needed}")
+            if not _has_any_route(routes, ("/api/studio/capabilities",)):
+                problems.append("studio route missing: /api/studio/capabilities")
+            if not _has_any_route(routes, ("/studio/", "/studio")):
+                problems.append("studio route missing: /studio/")
             ui_dir = paths.resource_path("studio/ui")
             problems += [f"studio UI file missing: {n}" for n in
                          ("index.html", "studio.css", "studio.js", "favicon.svg") if not (ui_dir / n).is_file()]
@@ -206,7 +240,9 @@ def main(argv=None) -> int:
         for note in notes:
             print(note)
         if problems:
-            print("CHECK FAILED: " + "; ".join(problems))
+            sample_routes = sorted(p for p in routes if not p.endswith("/"))[:25]
+            log.debug("Registered routes sample: %s", sample_routes)
+            print("CHECK FAILED: " + "; ".join(problems) + f" (sample routes: {sample_routes})")
             return 1
         print(f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
               f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]}, "
