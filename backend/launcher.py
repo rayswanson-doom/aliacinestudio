@@ -137,8 +137,10 @@ def bundle_leaks():
     return found
 
 
-def _collect_route_paths(routes_list, prefix: str = "") -> set[str]:
-    """Collect full route paths from FastAPI/Starlette routes, including nested mounts."""
+def _collect_route_paths(routes_list, prefix: str = "", seen_apps: set[int] | None = None) -> set[str]:
+    """Collect full route paths from FastAPI/Starlette routes, nested routers, and sub-apps."""
+    if seen_apps is None:
+        seen_apps = set()
     collected: set[str] = set()
     clean_prefix = "" if prefix in ("", "/") else prefix.rstrip("/")
 
@@ -159,19 +161,30 @@ def _collect_route_paths(routes_list, prefix: str = "") -> set[str]:
 
         nested = getattr(route, "routes", None)
         if nested:
-            collected |= _collect_route_paths(nested, prefix=full_path.rstrip("/"))
+            collected |= _collect_route_paths(nested, prefix=full_path.rstrip("/"), seen_apps=seen_apps)
+
+        sub_app = getattr(route, "app", None)
+        if sub_app is not None and id(sub_app) not in seen_apps:
+            seen_apps.add(id(sub_app))
+            sub_router = getattr(sub_app, "router", None)
+            sub_routes = getattr(sub_router, "routes", None) or getattr(sub_app, "routes", None)
+            if sub_routes:
+                collected |= _collect_route_paths(sub_routes, prefix=full_path.rstrip("/"), seen_apps=seen_apps)
 
     return collected
 
 
 def _collect_app_routes(app) -> set[str]:
     routes: set[str] = set()
+    seen_apps: set[int] = set()
+    if app is not None:
+        seen_apps.add(id(app))
     router = getattr(app, "router", None)
     if router is not None and getattr(router, "routes", None) is not None:
-        routes |= _collect_route_paths(router.routes)
+        routes |= _collect_route_paths(router.routes, seen_apps=seen_apps)
     app_routes = getattr(app, "routes", None)
     if app_routes:
-        routes |= _collect_route_paths(app_routes)
+        routes |= _collect_route_paths(app_routes, seen_apps=seen_apps)
     return routes
 
 
@@ -308,6 +321,8 @@ def _run_main(argv=None) -> int:
         for note in notes:
             print(note, flush=True)
         if problems:
+            sample_routes = sorted(routes)[:25]
+            print(f"DEBUG routes ({len(routes)} total): {sample_routes}", flush=True)
             print("CHECK FAILED: " + "; ".join(problems), flush=True)
             return 1
         print(f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
