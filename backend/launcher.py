@@ -116,7 +116,7 @@ def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
 
 
 def wait_for_health(port: int, timeout: float = 60.0) -> bool:
-    url = f"http://127.0.0.1:{port}/api/health"
+    url = f"http://127.0.0.1:{port}/openapi.json"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -196,7 +196,9 @@ def main(argv=None) -> int:
         try:
             from studio import routes as studio_routes
 
-            studio_routes.mount(app, data_dir)
+            mounted_app = studio_routes.mount(app, data_dir)
+            if mounted_app is not None:
+                app = mounted_app
         except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
             studio_error = f"{type(exc).__name__}: {exc}"
             log.error("Studio workspace could not be mounted: %s", studio_error)
@@ -215,7 +217,7 @@ def main(argv=None) -> int:
         if not ff.ok:
             problems.append(f"ffmpeg: {ff.detail}")
         if not _has_any_route(routes, ("/api/health", "/health")):
-            problems.append("upstream /api/health route not found")
+            notes.append("INFO upstream /api/health route not defined by upstream app")
         if studio_on:
             if studio_error:
                 problems.append(f"studio: {studio_error}")
