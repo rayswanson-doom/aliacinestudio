@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import multiprocessing
 import os
@@ -137,119 +138,63 @@ def bundle_leaks():
     return found
 
 
-def _extract_raw_path(route) -> str:
-    for attr in ("path", "path_format"):
-        val = getattr(route, attr, None)
-        if isinstance(val, str) and val:
-            return val
-    return ""
+def _route_paths(app) -> set:
+    """Best-effort list of plain route paths, used only for an informational note.
+
+    Newer FastAPI keeps included routers as opaque entries (path=None), so this can never prove a route
+    is missing. Use _asgi_get() to verify behaviour.
+    """
+    router = getattr(app, "router", app)
+    return {p for p in (getattr(r, "path", None) for r in (getattr(router, "routes", None) or [])) if isinstance(p, str)}
 
 
-def _collect_route_paths(routes_list, prefix: str = "", seen_apps: set[int] | None = None) -> set[str]:
-    """Collect full route paths from FastAPI/Starlette routes, nested routers, and sub-apps."""
-    if seen_apps is None:
-        seen_apps = set()
-    collected: set[str] = set()
-    clean_prefix = "" if prefix in ("", "/") else prefix.rstrip("/")
-
-    for route in routes_list or []:
-        raw_path = _extract_raw_path(route)
-        full_path = f"{clean_prefix}/{raw_path.lstrip('/')}" if raw_path else (clean_prefix or "/")
-        if not full_path.startswith("/"):
-            full_path = "/" + full_path
-        collected.add(full_path)
-        if full_path != "/" and full_path.endswith("/"):
-            collected.add(full_path.rstrip("/"))
-        elif full_path != "/":
-            collected.add(full_path + "/")
-
-        nested = getattr(route, "routes", None)
-        if nested:
-            collected |= _collect_route_paths(nested, prefix=full_path.rstrip("/"), seen_apps=seen_apps)
-
-        sub_app = getattr(route, "app", None)
-        if sub_app is not None and id(sub_app) not in seen_apps:
-            seen_apps.add(id(sub_app))
-            sub_router = getattr(sub_app, "router", None)
-            sub_routes = getattr(sub_router, "routes", None) or getattr(sub_app, "routes", None)
-            if sub_routes:
-                collected |= _collect_route_paths(sub_routes, prefix=full_path.rstrip("/"), seen_apps=seen_apps)
-
-    return collected
-
-
-def _collect_app_routes(app) -> set[str]:
-    routes: set[str] = set()
-    seen_apps: set[int] = set()
-    if app is not None:
-        seen_apps.add(id(app))
-    router = getattr(app, "router", None)
-    if router is not None and getattr(router, "routes", None) is not None:
-        routes |= _collect_route_paths(router.routes, seen_apps=seen_apps)
-    app_routes = getattr(app, "routes", None)
-    if app_routes:
-        routes |= _collect_route_paths(app_routes, seen_apps=seen_apps)
-    return routes
-
-
-def _describe_raw_routes(app) -> list[str]:
+def _describe_raw_routes(app) -> list:
     router = getattr(app, "router", None)
     raw = getattr(router, "routes", None) if router is not None else getattr(app, "routes", None)
-    out = []
-    for idx, r in enumerate(raw or []):
-        out.append(
-            f"[{idx}] {type(r).__name__} path={getattr(r, 'path', None)!r} "
-            f"path_format={getattr(r, 'path_format', None)!r} name={getattr(r, 'name', None)!r}"
-        )
-    return out
+    return [f"[{i}] {type(r).__name__} path={getattr(r, 'path', None)!r}" for i, r in enumerate(raw or [])][:12]
 
 
-def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
-    for cand in candidates:
-        norm = cand if cand == "/" else cand.rstrip("/")
-        if cand in routes or norm in routes or (norm + "/") in routes:
-            return True
-    return False
+def _asgi_get(app, path: str, timeout: float = 15.0):
+    """Send one in-process GET through the app's whole ASGI stack. Returns (status, headers, body).
+
+    This checks what the server actually answers, whatever FastAPI/Starlette version builds the
+    routes. It needs no network and no extra packages.
+    """
+    async def run():
+        sent = []
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+            "path": path, "raw_path": path.encode("ascii"), "query_string": b"", "root_path": "",
+            "headers": [(b"host", b"127.0.0.1"), (b"accept", b"*/*")],
+            "client": ("127.0.0.1", 0), "server": ("127.0.0.1", 8765),
+        }
+        delivered = False
+
+        async def receive():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        await asyncio.wait_for(app(scope, receive, send), timeout)
+        start = next((m for m in sent if m["type"] == "http.response.start"), None)
+        if start is None:
+            raise RuntimeError("the app sent no response")
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in start.get("headers", [])}
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        return start["status"], headers, body
+
+    return asyncio.run(run())
 
 
-def _mount_studio(app, data_dir: Path) -> str | None:
+def _mount_studio(app, data_dir: Path) -> None:
     from studio import routes as studio_routes
 
-    before_count = len(getattr(getattr(app, "router", app), "routes", []))
     studio_routes.mount(app, data_dir)
-    after_mount_count = len(getattr(getattr(app, "router", app), "routes", []))
-    mounted = _collect_app_routes(app)
-    if _has_any_route(mounted, ("/api/studio/capabilities",)) and _has_any_route(mounted, ("/studio/",)):
-        return None
-
-    fallback_err = None
-    if hasattr(studio_routes, "build_routers") and hasattr(studio_routes, "StudioService"):
-        try:
-            svc = studio_routes.StudioService(data_dir)
-            ui_dir = paths.resource_path("studio/ui")
-            api_router, ui_router = studio_routes.build_routers(svc, ui_dir)
-            target_router = getattr(app, "router", app)
-            before = len(getattr(target_router, "routes", []))
-            if hasattr(app, "include_router"):
-                app.include_router(api_router, prefix="/api/studio")
-                app.include_router(ui_router)
-            elif hasattr(target_router, "include_router"):
-                target_router.include_router(api_router, prefix="/api/studio")
-                target_router.include_router(ui_router)
-            route_list = getattr(target_router, "routes", None)
-            if isinstance(route_list, list) and len(route_list) > before:
-                added = route_list[before:]
-                del route_list[before:]
-                route_list[0:0] = added
-        except Exception as exc:  # noqa: BLE001
-            fallback_err = f"{type(exc).__name__}: {exc}"
-
-    after_fallback_count = len(getattr(getattr(app, "router", app), "routes", []))
-    return (
-        f"routes_mod={getattr(studio_routes, '__file__', '?')} "
-        f"before={before_count} after_mount={after_mount_count} after_fallback={after_fallback_count} "
-        f"fallback_err={fallback_err}"
-    )
 
 
 def wait_for_health(port: int, timeout: float = 60.0) -> bool:
@@ -286,6 +231,27 @@ def print_banner(policy: network.BindPolicy, token: str | None, studio: bool = F
     print(f"  Data:      {Path.cwd()}\n", flush=True)
     path = "studio/" if (studio and studio_on) else ""
     return local + path + (f"?token={token}" if token else "")
+
+
+def _check_studio(app, studio_error) -> list:
+    """Ask the app for the Studio page and API, exactly as a browser would. Returns problems."""
+    problems = []
+    if studio_error:
+        return [f"studio: {studio_error}"]
+    for path in ("/studio/", "/api/studio/capabilities"):
+        try:
+            status, headers, body = _asgi_get(app, path)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"studio request {path} failed: {type(exc).__name__}: {exc}")
+            continue
+        if status != 200 or b"AliaCineStudio" not in body:
+            problems.append(f"{path} answered {status} and was not the Studio")
+        elif path == "/studio/" and "content-security-policy" not in headers:
+            problems.append("/studio/ is missing its Content-Security-Policy header")
+    ui_dir = paths.resource_path("studio/ui")
+    problems += [f"studio UI file missing: {n}" for n in
+                 ("index.html", "studio.css", "studio.js", "favicon.svg") if not (ui_dir / n).is_file()]
+    return problems
 
 
 def _run_main(argv=None) -> int:
@@ -327,10 +293,9 @@ def _run_main(argv=None) -> int:
 
     studio_on = os.environ.get("ALIACINE_STUDIO_UI", "on").strip().lower() not in ("off", "0", "false", "no")
     studio_error = None
-    mount_diag = None
     if studio_on:
         try:
-            mount_diag = _mount_studio(app, data_dir)
+            _mount_studio(app, data_dir)
         except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
             studio_error = f"{type(exc).__name__}: {exc}"
             log.error("Studio workspace could not be mounted: %s", studio_error)
@@ -345,21 +310,14 @@ def _run_main(argv=None) -> int:
         log.info("Interface language forced to %r for backend messages (set ALIACINE_FORCE_UI_LANG=off to disable)", forced_lang)
 
     if args.check:
-        routes = _collect_app_routes(app)
         problems, notes = [], []
         if not ff.ok:
             problems.append(f"ffmpeg: {ff.detail}")
-        if not _has_any_route(routes, ("/api/health", "/health", "/openapi.json")):
-            notes.append("INFO upstream health/openapi route not found")
+        route_paths = _route_paths(app)
+        if not ({"/api/health", "/health", "/openapi.json"} & route_paths):
+            notes.append("INFO upstream health route not visible in the route list (newer FastAPI hides included routers)")
         if studio_on:
-            if studio_error:
-                problems.append(f"studio: {studio_error}")
-            for needed in ("/api/studio/capabilities", "/studio/"):
-                if not _has_any_route(routes, (needed,)):
-                    problems.append(f"studio route missing: {needed}")
-            ui_dir = paths.resource_path("studio/ui")
-            problems += [f"studio UI file missing: {n}" for n in
-                         ("index.html", "studio.css", "studio.js", "favicon.svg") if not (ui_dir / n).is_file()]
+            problems += _check_studio(app, studio_error)
         problems += [f"missing module: {m}" for m in missing]
         notes += [f"WARN import {o}" for o in other]
         if names and imported == 0:
@@ -374,19 +332,13 @@ def _run_main(argv=None) -> int:
         for note in notes:
             print(note, flush=True)
         if problems:
-            sample_routes = sorted(routes)[:25]
-            raw_desc = _describe_raw_routes(app)[:12]
-            print(
-                f"DEBUG app={type(app).__name__} router={type(getattr(app, 'router', None)).__name__} "
-                f"mount_diag=({mount_diag}) routes={sample_routes} raw={raw_desc}",
-                flush=True,
-            )
+            print(f"DEBUG app={type(app).__name__} routes={_describe_raw_routes(app)}", flush=True)
             print("CHECK FAILED: " + "; ".join(problems), flush=True)
             return 1
         print(
-            f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
+            f"CHECK OK ({imported}/{len(names)} modules imported, "
             f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]}, "
-            f"studio {'on' if studio_on else 'off'}, ui language {forced_lang or 'unchanged'})",
+            f"studio {'verified' if studio_on else 'off'}, ui language {forced_lang or 'unchanged'})",
             flush=True,
         )
         return 0
