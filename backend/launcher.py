@@ -366,5 +366,60 @@ def _run_main(argv=None) -> int:
             )
             print("CHECK FAILED: " + "; ".join(problems), flush=True)
             return 1
-        print(f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
-              f"{len(redirected)} path constants redirected, ffprobe {shim_status
+        print(
+            f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
+            f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]}, "
+            f"studio {'on' if studio_on else 'off'}, ui language {forced_lang or 'unchanged'})",
+            flush=True,
+        )
+        return 0
+
+    token = None
+    if policy.lan or network.env_flag(os.environ, "ALIACINE_STUDIO_REQUIRE_TOKEN"):
+        token = auth.load_or_create_token(data_dir)
+        if hasattr(app, "add_middleware"):
+            app.add_middleware(auth.AccessTokenMiddleware, token=token)
+
+    open_url = print_banner(policy, token, args.studio, studio_on and not studio_error)
+    if not args.no_browser:
+        threading.Thread(target=open_browser_when_ready, args=(open_url, policy.port), daemon=True).start()
+
+    import uvicorn
+
+    log.info("Starting server on http://%s:%s", policy.host, policy.port)
+    server = uvicorn.Server(uvicorn.Config(app, host=policy.host, port=policy.port, log_level="info"))
+    original_handle_exit = server.handle_exit
+
+    def handle_exit(sig, frame):
+        # Mirrors upstream's two-stage Ctrl+C shutdown behavior.
+        if shutdown_event.is_set():
+            log.warning("Force exiting...")
+            os._exit(1)
+        log.info("Shutting down gracefully (Ctrl+C again to force)...")
+        shutdown_event.set()
+        original_handle_exit(sig, frame)
+
+    server.handle_exit = handle_exit
+    server.run()
+    return 0
+
+
+def main(argv=None) -> int:
+    multiprocessing.freeze_support()
+    _configure_streams()
+    data_dir: Path | None = None
+    try:
+        try:
+            data_dir = paths.default_data_dir()
+        except Exception:  # noqa: BLE001
+            data_dir = None
+        return _run_main(argv)
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001
+        _record_crash(data_dir, exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
