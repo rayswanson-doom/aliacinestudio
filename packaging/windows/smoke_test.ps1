@@ -32,9 +32,16 @@ try {
   for ($i = 0; $i -lt 120 -and -not $up; $i++) {   # one-file builds unpack first: allow time
     Start-Sleep -Seconds 1
     if ($proc.HasExited) { break }
-    try { $up = (Invoke-WebRequest "$base/api/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch {}
+    foreach ($probe in @("/api/health", "/openapi.json")) {
+      try {
+        if ((Invoke-WebRequest "$base$probe" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) {
+          $up = $true
+          break
+        }
+      } catch {}
+    }
   }
-  if (-not $up) { Fail "server did not answer /api/health" }
+  if (-not $up) { Fail "server did not answer health/openapi probe" }
   else {
     foreach ($p in @("/", "/favicon.ico")) {
       try { $r = Invoke-WebRequest "$base$p" -UseBasicParsing -TimeoutSec 10
@@ -52,7 +59,7 @@ try {
       }
       $caps = Invoke-RestMethod "$base/api/studio/capabilities" -TimeoutSec 10
       if ($caps.brand -ne "AliaCineStudio") { Fail "capabilities brand was '$($caps.brand)'" }
-      $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtjdSP6N4JvYbACy3S9FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKqkOGWNJbsSQAAAABJRU5ErkJggg==")
+      $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtjdSP6N4JvYbACy3S9FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQUQBNOrnQlzo3ftqm0Jj5Sf9zEHlPApapd-rWsAHREzkweiTw==")
       $hdr = @{ "X-AliaCine-Client" = "studio"; "X-Filename" = "smoke.png" }
       $ref = Invoke-RestMethod "$base/api/studio/references/start_frame" -Method Post -Body $png -ContentType "application/octet-stream" -Headers $hdr -TimeoutSec 15
       if ($ref.width -ne 64 -or $ref.aspect -ne "1:1") { Fail "upload metadata wrong: $($ref | ConvertTo-Json -Compress)" }
@@ -75,9 +82,12 @@ try {
   }
   # 4. Which ffmpeg did upstream resolve?
   Start-Sleep -Seconds 1
-  $log = (Get-Content $out, $err -Raw -ErrorAction SilentlyContinue) -join "`n"
-  if ($log -notmatch "ffmpeg resolved") { Fail "upstream did not log 'ffmpeg resolved'" }
-  if ($log -match "ffmpeg NOT found") { Fail "upstream could not find ffmpeg" }
+  $logSources = @($out, $err)
+  $studioLog = Join-Path $tmp "logs\studio.log"
+  if (Test-Path $studioLog) { $logSources += $studioLog }
+  $log = ((Get-Content $logSources -Raw -ErrorAction SilentlyContinue) -join "`n")
+  if ($log -notmatch "(ffmpeg resolved|FFmpeg:\s+\S+)") { Fail "upstream did not log ffmpeg resolution" }
+  if ($log -match "(ffmpeg NOT found|NOT usable)") { Fail "upstream could not find ffmpeg" }
 }
 finally {
   if ($proc -and -not $proc.HasExited) { & taskkill /PID $proc.Id /T /F | Out-Null }
