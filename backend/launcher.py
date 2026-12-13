@@ -196,6 +196,34 @@ def _has_any_route(routes: set[str], candidates: tuple[str, ...]) -> bool:
     return False
 
 
+def _mount_studio(app, data_dir: Path) -> None:
+    from studio import routes as studio_routes
+
+    studio_routes.mount(app, data_dir)
+    mounted = _collect_app_routes(app)
+    if _has_any_route(mounted, ("/api/studio/capabilities",)) and _has_any_route(mounted, ("/studio/",)):
+        return
+
+    # Fallback if upstream's app object wraps routers differently than a plain FastAPI instance.
+    if hasattr(studio_routes, "build_routers") and hasattr(studio_routes, "StudioService"):
+        svc = studio_routes.StudioService(data_dir)
+        ui_dir = paths.resource_path("studio/ui")
+        api_router, ui_router = studio_routes.build_routers(svc, ui_dir)
+        target_router = getattr(app, "router", app)
+        before = len(getattr(target_router, "routes", []))
+        if hasattr(app, "include_router"):
+            app.include_router(api_router, prefix="/api/studio")
+            app.include_router(ui_router)
+        elif hasattr(target_router, "include_router"):
+            target_router.include_router(api_router, prefix="/api/studio")
+            target_router.include_router(ui_router)
+        route_list = getattr(target_router, "routes", None)
+        if isinstance(route_list, list) and len(route_list) > before:
+            added = route_list[before:]
+            del route_list[before:]
+            route_list[0:0] = added
+
+
 def wait_for_health(port: int, timeout: float = 60.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -275,9 +303,7 @@ def _run_main(argv=None) -> int:
     studio_error = None
     if studio_on:
         try:
-            from studio import routes as studio_routes
-
-            studio_routes.mount(app, data_dir)
+            _mount_studio(app, data_dir)
         except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
             studio_error = f"{type(exc).__name__}: {exc}"
             log.error("Studio workspace could not be mounted: %s", studio_error)
