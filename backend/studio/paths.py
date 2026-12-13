@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Mapping, Optional
 
-APP_NAME = "aliacinestudio"
+APP_NAME = "AliaCineStudio"
 # Directory names upstream writes to (relative to the working directory).
 DATA_SUBDIRS = (".working_dir", ".agnes_config", "logs")
 

@@ -10,11 +10,11 @@ class PathsTests(unittest.TestCase):
     def test_platform_defaults(self):
         home = Path("/home/u")
         self.assertEqual(
-            paths.default_data_dir({"LOCALAPPDATA": r"C:\L"}, "win32", home).name, "aliacinestudio")
+            paths.default_data_dir({"LOCALAPPDATA": r"C:\L"}, "win32", home).name, "AliaCineStudio")
         self.assertIn("Application Support", str(paths.default_data_dir({}, "darwin", home)))
-        self.assertEqual(paths.default_data_dir({}, "linux", home), home / ".local/share/aliacinestudio")
+        self.assertEqual(paths.default_data_dir({}, "linux", home), home / ".local/share/AliaCineStudio")
         self.assertEqual(
-            paths.default_data_dir({"XDG_DATA_HOME": "/x"}, "linux", home), Path("/x/aliacinestudio"))
+            paths.default_data_dir({"XDG_DATA_HOME": "/x"}, "linux", home), Path("/x/AliaCineStudio"))
 
     def test_home_override_validation(self):
         with tempfile.TemporaryDirectory() as tmp:

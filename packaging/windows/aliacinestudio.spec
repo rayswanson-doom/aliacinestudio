@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Build:  pyinstaller --noconfirm --clean packaging/windows/aliacinestudio.spec
-# Default: ONE self-contained aliacinestudio.exe (needs no Python, Node or system FFmpeg).
+# Default: ONE self-contained AliaCineStudio.exe (needs no Python, Node or system FFmpeg).
 # Set ONEFILE=0 for a folder build (starts faster, fewer antivirus false positives).
 import os
 import sys
@@ -52,7 +52,16 @@ if (UPSTREAM / "LICENSE").is_file():
 
 # 3. Third-party packages with data files, native binaries or plugin-style dynamic imports.
 #    imageio_ffmpeg carries the static FFmpeg executable. Packages not installed are skipped.
-binaries, hiddenimports = [], list(upstream_modules)
+# 2b. The Studio workspace UI (served at /studio/) and the modules that are imported lazily by the launcher.
+STUDIO_UI = BACKEND / "studio" / "ui"
+for required in ("index.html", "studio.css", "studio.js", "favicon.svg"):
+    if not (STUDIO_UI / required).is_file():
+        raise SystemExit(f"Studio UI file missing: {STUDIO_UI / required}")
+datas += [(str(f), "studio/ui") for f in STUDIO_UI.iterdir() if f.is_file()]
+STUDIO_MODULES = ["studio.routes", "studio.api", "studio.lang", "studio.references", "studio.characters",
+                  "studio.multishot", "studio.frames", "studio.errors"]
+
+binaries, hiddenimports = [], list(upstream_modules) + STUDIO_MODULES
 for pkg in (
     "imageio_ffmpeg", "imageio", "moviepy", "proglog", "decorator", "tqdm",
     "edge_tts", "aiohttp", "aiosignal", "frozenlist", "multidict", "yarl", "certifi",
@@ -82,9 +91,9 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 if ONEFILE:
-    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="aliacinestudio",
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="AliaCineStudio",
               console=True, upx=False)
 else:
-    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="aliacinestudio",
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="AliaCineStudio",
               console=True, upx=False)
-    coll = COLLECT(exe, a.binaries, a.datas, name="aliacinestudio", upx=False)
+    coll = COLLECT(exe, a.binaries, a.datas, name="AliaCineStudio", upx=False)

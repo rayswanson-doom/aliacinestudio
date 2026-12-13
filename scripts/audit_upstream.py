@@ -46,7 +46,7 @@ def snippet(node: ast.AST, limit: int = 140) -> str:
     except Exception:  # noqa: BLE001
         text = "<unparseable>"
     text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "..."
 
 
 class Auditor(ast.NodeVisitor):
@@ -163,7 +163,7 @@ def render(findings: List[dict], root: Path) -> str:
             cap = 400 if sev != "INFO" else 150
             lines += [f"- `{f['where']}` [{f['category']}] {f['detail']}" for f in rows[:cap]]
             if len(rows) > cap:
-                lines.append(f"- … {len(rows) - cap} more in the JSON report")
+                lines.append(f"- ... {len(rows) - cap} more in the JSON report")
     return "\n".join(lines) + "\n"
 
 

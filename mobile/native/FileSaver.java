@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Locale;
 
-/** Writes files into Downloads/aliacinestudio through MediaStore (no storage permission needed on API 29+). */
+/** Writes files into Downloads/AliaCineStudio through MediaStore (no storage permission needed on API 29+). */
 final class FileSaver {
   static final long MAX_BYTES = 4L * 1024 * 1024 * 1024;
 
@@ -51,7 +51,7 @@ final class FileSaver {
     ContentValues values = new ContentValues();
     values.put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeName(name));
     values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/aliacinestudio");
+    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AliaCineStudio");
     values.put(MediaStore.MediaColumns.IS_PENDING, 1);
     Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
     if (uri == null) {

@@ -41,8 +41,29 @@ try {
             if ($r.StatusCode -ne 200) { Fail "GET $p -> $($r.StatusCode)" } }
       catch { Fail "GET $p failed: $($_.Exception.Message)" }
     }
+    # 2b. Studio workspace: page, API, and an upload that must land in the data dir
+    try {
+      $page = Invoke-WebRequest "$base/studio/" -UseBasicParsing -TimeoutSec 10
+      if ($page.StatusCode -ne 200 -or $page.Content -notmatch "AliaCineStudio") { Fail "/studio/ did not return the AliaCineStudio page" }
+      if ($page.Headers["Content-Security-Policy"] -notmatch "default-src 'none'") { Fail "/studio/ is missing its Content-Security-Policy" }
+      foreach ($asset in @("studio.css", "studio.js", "favicon.svg")) {
+        $r = Invoke-WebRequest "$base/studio/$asset" -UseBasicParsing -TimeoutSec 10
+        if ($r.StatusCode -ne 200) { Fail "GET /studio/$asset -> $($r.StatusCode)" }
+      }
+      $caps = Invoke-RestMethod "$base/api/studio/capabilities" -TimeoutSec 10
+      if ($caps.brand -ne "AliaCineStudio") { Fail "capabilities brand was '$($caps.brand)'" }
+      $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtjdSP6N4JvYbACy3S9FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKqkOGWNJbsSQAAAABJRU5ErkJggg==")
+      $hdr = @{ "X-AliaCine-Client" = "studio"; "X-Filename" = "smoke.png" }
+      $ref = Invoke-RestMethod "$base/api/studio/references/start_frame" -Method Post -Body $png -ContentType "application/octet-stream" -Headers $hdr -TimeoutSec 15
+      if ($ref.width -ne 64 -or $ref.aspect -ne "1:1") { Fail "upload metadata wrong: $($ref | ConvertTo-Json -Compress)" }
+      $denied = $false
+      try { Invoke-RestMethod "$base/api/studio/references/start_frame" -Method Post -Body $png -ContentType "application/octet-stream" -TimeoutSec 15 | Out-Null }
+      catch { $denied = $true }
+      if (-not $denied) { Fail "upload without the X-AliaCine-Client header was accepted" }
+      if (-not (Get-ChildItem (Join-Path $tmp "references\start_frame") -Filter *.png -ErrorAction SilentlyContinue)) { Fail "uploaded frame not stored under ALIACINE_STUDIO_HOME\references" }
+    } catch { Fail "Studio checks failed: $($_.Exception.Message)" }
     # 3. Data must live in the per-user data dir, never inside the app bundle
-    foreach ($name in @(".working_dir", ".agnes_config")) {
+    foreach ($name in @(".working_dir", ".agnes_config", "references")) {
       if (-not (Test-Path (Join-Path $tmp $name))) { Fail "$name not created under ALIACINE_STUDIO_HOME" }
     }
     $bundles = @((Split-Path $ExePath)) + @(Get-ChildItem $env:TEMP -Directory -Filter "_MEI*" -ErrorAction SilentlyContinue | ForEach-Object FullName)

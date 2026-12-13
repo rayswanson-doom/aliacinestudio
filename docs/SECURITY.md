@@ -12,6 +12,11 @@
 | ffprobe emulation accepting odd input | Only handles argument *lists* (never `shell=True` or strings); unsupported options return an error instead of guessing |
 | Supply chain | Upstream pinned by 40-hex SHA and verified after checkout; MIT notice shipped in the exe |
 | Secrets in git | `.gitignore` covers `.env`, `access_token`, keystores; template has no key |
+| Studio uploads (starting frames, character images) | Type decided by file signature and header (PNG/JPEG/WebP only), 10 MB and dimension limits, stored under a content hash inside the data dir, display names sanitized, ids validated against `[a-f0-9]{16}`, deletion refused while an image is in use |
+| Studio CSRF / drive-by requests to localhost | Every state-changing call needs the custom `X-AliaCine-Client` header (forces a CORS preflight) and a same-origin `Origin`; SameSite=Lax cookie in LAN mode |
+| Studio XSS | The UI never uses `innerHTML`; user text goes through `textContent`. The page is served with `default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'` (no inline script or style anywhere) |
+| Studio static files | Served from a fixed allow-list of four file names, no path handling |
+| Character text injected into prompts | Control characters stripped, length-capped, fixed template; it is prompt text, not code, but it does steer the generator |
 | Android: DownloadManager/cleartext, backup | In-app `HttpURLConnection` streaming into MediaStore; `allowBackup=false`; cleartext is an option (`--no-cleartext`) |
 | Android: blob bridge abuse | File names sanitized (no separators, control chars or leading dots), media-type allow-list, 4 GiB cap, max 4 files in flight. *Reviewed by hand, not compiled or run here* |
 
@@ -31,8 +36,10 @@ sending a PR upstream; send me the report and I will write the patch.
 
 ## Residual risks
 
+0. **Studio on FastAPI is unverified here.** The 8 HTTP tests need FastAPI + httpx and run only in CI. The Studio is mounted at the front of upstream's route list; if upstream registers conflicting paths the CI route tests will show it.
+
 1. **Cleartext HTTP on the LAN** exposes the access code and API key to anyone sniffing that network. Prefer a VPN (e.g. Tailscale) or an HTTPS proxy and build with `android_cleartext` off.
-2. **`allowNavigation: ["*"]`**: the app opens whatever address you type, and a page loaded that way can reach Capacitor's core bridge and `window.AliacineAndroid` (see limits above). Only connect to servers you control.
+2. **`allowNavigation: ["*"]`**: the app opens whatever address you type, and a page loaded that way can reach Capacitor's core bridge and `window.AliaCineAndroid` (see limits above). Only connect to servers you control.
 3. **Analytics** (GA4 per upstream release notes) may be in the vendored UI. Check the Network tab if you need a private build.
 4. **SmartScreen/antivirus**: unsigned one-file PyInstaller exes are flagged often. Folder builds are flagged less; code signing is the real fix.
 5. **GitHub Actions are pinned to major tags**, not commit SHAs (not resolvable offline). Pin them before relying on this for releases.

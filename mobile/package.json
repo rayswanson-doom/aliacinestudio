@@ -2,7 +2,7 @@
   "name": "aliacinestudio-mobile",
   "version": "0.1.0",
   "private": true,
-  "description": "Android wrapper: connect to an aliacinestudio backend running on your PC, LAN or server.",
+  "description": "Android wrapper: connect to an AliaCineStudio backend running on your PC, LAN or server.",
   "dependencies": {
     "@capacitor/android": "^6.2.0",
     "@capacitor/core": "^6.2.0"

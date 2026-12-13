@@ -1,6 +1,6 @@
 {
   "appId": "com.aliacinestudio.app",
-  "appName": "Aliacine Studio",
+  "appName": "AliaCineStudio",
   "webDir": "www",
   "server": {
     "androidScheme": "https",

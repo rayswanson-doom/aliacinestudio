@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Receives blob: downloads from the page in chunks and writes them to Downloads.
- * Exposed to the page as window.AliacineAndroid; only the connected server should ever call it.
+ * Exposed to the page as window.AliaCineAndroid; only the connected server should ever call it.
  * Limits: media-type allow-list, sanitized names, 4 GiB cap, at most 4 files in flight.
  */
 public final class BlobBridge {
@@ -73,7 +73,7 @@ public final class BlobBridge {
     }
     try {
       target.finish();
-      DownloadHandler.toast(activity, "Saved " + FileSaver.sanitizeName(name) + " to Downloads/aliacinestudio");
+      DownloadHandler.toast(activity, "Saved " + FileSaver.sanitizeName(name) + " to Downloads/AliaCineStudio");
       return true;
     } catch (IOException e) {
       target.abort();

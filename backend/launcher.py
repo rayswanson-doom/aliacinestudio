@@ -1,4 +1,4 @@
-"""aliacinestudio launcher: starts the vendored upstream app with safe defaults.
+"""AliaCineStudio launcher: starts the vendored upstream app with safe defaults.
 
     python launcher.py [--lan] [--host IP] [--port N] [--no-browser] [--check]
 
@@ -22,18 +22,20 @@ from pathlib import Path
 from studio import __version__, auth, modules, network, paths, pathfix
 from studio import ffmpeg as studio_ffmpeg
 from studio import ffprobe_shim
+from studio import lang as studio_lang
 
 log = logging.getLogger("aliacine.studio")
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="aliacinestudio", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="AliaCineStudio", description=__doc__.split("\n")[0])
     p.add_argument("--lan", action="store_true", help="allow other devices on your network (adds an access code)")
     p.add_argument("--host", help="IP to bind (loopback unless --lan)")
     p.add_argument("--port", type=int, help=f"port (default {network.DEFAULT_PORT})")
     p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    p.add_argument("--studio", action="store_true", help="open the Studio workspace instead of the generator")
     p.add_argument("--check", action="store_true", help="verify install and exit")
-    p.add_argument("--version", action="version", version=f"aliacinestudio {__version__}")
+    p.add_argument("--version", action="version", version=f"AliaCineStudio {__version__}")
     return p.parse_args(argv)
 
 
@@ -99,17 +101,20 @@ def open_browser_when_ready(url: str, port: int) -> None:
         webbrowser.open(url)
 
 
-def print_banner(policy: network.BindPolicy, token: str | None) -> str:
+def print_banner(policy: network.BindPolicy, token: str | None, studio: bool = False, studio_on: bool = True) -> str:
     local = f"http://127.0.0.1:{policy.port}/"
-    print(f"\n  aliacinestudio {__version__}\n  Local:   {local}")
+    print(f"\n  AliaCineStudio {__version__}\n  Generator: {local}")
+    if studio_on:
+        print(f"  Studio:    {local}studio/")
     if policy.lan:
         ip = network.primary_lan_ip()
         if ip:
-            print(f"  Phone:   http://{ip}:{policy.port}/   (access code below)")
+            print(f"  Phone:     http://{ip}:{policy.port}/   (access code below)")
         print(f"  Access code: {token}")
         print("  Anyone with this code can use your API key. Only enable --lan on networks you trust.")
-    print(f"  Data:    {Path.cwd()}\n")
-    return local + (f"?token={token}" if token else "")
+    print(f"  Data:      {Path.cwd()}\n")
+    path = "studio/" if (studio and studio_on) else ""
+    return local + path + (f"?token={token}" if token else "")
 
 
 def main(argv=None) -> int:
@@ -152,6 +157,25 @@ def main(argv=None) -> int:
     if redirected:
         log.info("Redirected %d upstream path constant(s) into %s", len(redirected), data_dir)
 
+    studio_on = os.environ.get("ALIACINE_STUDIO_UI", "on").strip().lower() not in ("off", "0", "false", "no")
+    studio_error = None
+    if studio_on:
+        try:
+            from studio import routes as studio_routes
+
+            studio_routes.mount(app, data_dir)
+        except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
+            studio_error = f"{type(exc).__name__}: {exc}"
+            log.error("Studio workspace could not be mounted: %s", studio_error)
+
+    try:
+        forced_lang = studio_lang.lang_from_env(os.environ)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    if forced_lang:
+        app.add_middleware(studio_lang.ForceUiLangMiddleware, lang=forced_lang)
+        log.info("Interface language forced to %r for backend messages (set ALIACINE_FORCE_UI_LANG=off to disable)", forced_lang)
+
     if args.check:
         routes = {getattr(r, "path", "") for r in app.routes}
         problems, notes = [], []
@@ -159,6 +183,15 @@ def main(argv=None) -> int:
             problems.append(f"ffmpeg: {ff.detail}")
         if "/api/health" not in routes:
             problems.append("upstream /api/health route not found")
+        if studio_on:
+            if studio_error:
+                problems.append(f"studio: {studio_error}")
+            for needed in ("/api/studio/capabilities", "/studio/"):
+                if needed not in routes:
+                    problems.append(f"studio route missing: {needed}")
+            ui_dir = paths.resource_path("studio/ui")
+            problems += [f"studio UI file missing: {n}" for n in
+                         ("index.html", "studio.css", "studio.js", "favicon.svg") if not (ui_dir / n).is_file()]
         problems += [f"missing module: {m}" for m in missing]
         notes += [f"WARN import {o}" for o in other]
         if names and imported == 0:
@@ -176,7 +209,8 @@ def main(argv=None) -> int:
             print("CHECK FAILED: " + "; ".join(problems))
             return 1
         print(f"CHECK OK ({len(routes)} routes, {imported}/{len(names)} modules imported, "
-              f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]})")
+              f"{len(redirected)} path constants redirected, ffprobe {shim_status.split(' (')[0]}, "
+              f"studio {'on' if studio_on else 'off'}, ui language {forced_lang or 'unchanged'})")
         return 0
 
     token = None
@@ -184,7 +218,7 @@ def main(argv=None) -> int:
         token = auth.load_or_create_token(data_dir)
         app.add_middleware(auth.AccessTokenMiddleware, token=token)
 
-    open_url = print_banner(policy, token)
+    open_url = print_banner(policy, token, args.studio, studio_on and not studio_error)
     if not args.no_browser:
         threading.Thread(target=open_browser_when_ready, args=(open_url, policy.port), daemon=True).start()
 

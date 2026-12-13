@@ -46,7 +46,7 @@ class LauncherCheckTests(unittest.TestCase):
             (self.up / rel).write_text(body)
         env = {k: v for k, v in os.environ.items() if k != "IMAGEIO_FFMPEG_EXE"}
         env.update(ALIACINE_STUDIO_HOME=str(self.tmp / "home"), ALIACINE_STUDIO_UPSTREAM=str(self.up),
-                   PYTHONPATH=str(self.stubs), PATH="/usr/bin:/bin")
+                   PYTHONPATH=str(self.stubs), PATH="/usr/bin:/bin", ALIACINE_STUDIO_UI="off")
         # hide any real ffprobe so the shim is exercised
         shim_dir = self.tmp / "nobin"
         shim_dir.mkdir(exist_ok=True)

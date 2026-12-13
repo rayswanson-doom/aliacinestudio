@@ -14,7 +14,7 @@ public class MainActivity extends BridgeActivity {
   // Reads the blob inside the page and hands it to Java in 1 MiB base64 chunks.
   private static final String BLOB_JS =
       "(async function(u,name,mime){"
-          + "var B=window.AliacineAndroid,id=-1;"
+          + "var B=window.AliaCineAndroid,id=-1;"
           + "try{"
           + "var r=await fetch(u);var blob=await r.blob();"
           + "id=B.begin(name,blob.type||mime);"
@@ -35,7 +35,7 @@ public class MainActivity extends BridgeActivity {
     super.onCreate(savedInstanceState);
 
     final WebView web = getBridge().getWebView();
-    web.addJavascriptInterface(new BlobBridge(this), "AliacineAndroid");
+    web.addJavascriptInterface(new BlobBridge(this), "AliaCineAndroid");
     web.setDownloadListener(
         (url, userAgent, contentDisposition, mimeType, contentLength) -> {
           if (url != null && url.startsWith("blob:")) {

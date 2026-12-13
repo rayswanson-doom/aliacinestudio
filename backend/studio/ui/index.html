@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0d10">
+<title>AliaCineStudio - Multi-Mirror Workspace</title>
+<link rel="icon" href="/studio/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+<header id="topbar" class="topbar">
+  <a class="brand" href="/studio/" aria-label="AliaCineStudio home">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="8" width="22" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 12.5v7l6-3.5z" fill="currentColor"/></svg>
+    <span class="brand-name">AliaCine<b>Studio</b></span>
+  </a>
+  <label class="title-field">
+    <span class="sr-only">Film title</span>
+    <input id="project-title" type="text" maxlength="60" placeholder="Untitled film" autocomplete="off" spellcheck="false">
+  </label>
+  <div class="top-actions">
+    <span id="save-state" class="save-state" role="status" aria-live="polite">Saved</span>
+    <button id="btn-compose" class="btn btn-primary" type="button" title="Compose prompts (Ctrl+Enter)">Compose <kbd>Ctrl+Enter</kbd></button>
+    <button id="btn-copy-all" class="btn" type="button" title="Copy every final prompt">Copy all prompts</button>
+    <a id="btn-generator" class="btn" href="/" title="Open the generator (G)">Generator</a>
+    <button id="btn-help" class="btn btn-icon" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+  </div>
+</header>
+
+<nav id="sidenav" class="sidenav" aria-label="Workspace sections">
+  <button class="nav-btn is-active" type="button" data-panel="storyboard" aria-current="page"><span class="nav-key">1</span><span class="nav-label">Storyboard</span></button>
+  <button class="nav-btn" type="button" data-panel="frames"><span class="nav-key">2</span><span class="nav-label">Starting frames</span></button>
+  <button class="nav-btn" type="button" data-panel="characters"><span class="nav-key">3</span><span class="nav-label">Characters</span></button>
+  <button class="nav-btn" type="button" data-panel="pipeline"><span class="nav-key">4</span><span class="nav-label">Pipeline</span></button>
+</nav>
+
+<main id="workspace" class="workspace">
+
+  <section id="panel-storyboard" class="panel is-active" aria-labelledby="h-storyboard">
+    <div class="panel-head">
+      <h1 id="h-storyboard">Storyboard</h1>
+      <span id="runtime" class="mono muted">0 shots - 00:00</span>
+      <button id="btn-add-shot" class="btn btn-accent" type="button" title="Add a shot (N)">+ Add shot <kbd>N</kbd></button>
+      <button id="btn-toggle-inspector" class="btn" type="button" aria-expanded="true" aria-controls="inspector" title="Show or hide the shot inspector (I)">Inspector <kbd>I</kbd></button>
+    </div>
+    <div class="board">
+      <div class="strip-wrap">
+        <ol id="shot-strip" class="strip" aria-label="Shots"></ol>
+        <p id="strip-empty" class="empty">No shots yet. Press <kbd>N</kbd> to add the first one.</p>
+      </div>
+      <aside id="inspector" class="inspector" aria-label="Shot inspector">
+        <h2 id="inspector-title">Shot</h2>
+        <label class="field"><span>Title</span>
+          <input id="shot-title" type="text" maxlength="60" autocomplete="off" placeholder="Opening on the rooftop"></label>
+        <label class="field"><span>Scene prompt</span>
+          <textarea id="shot-prompt" rows="5" maxlength="4000" placeholder="Describe what happens in this shot."></textarea></label>
+        <div class="row">
+          <label class="field"><span>Length (seconds)</span>
+            <select id="shot-seconds"></select></label>
+          <label class="field"><span>Starting frame</span>
+            <select id="shot-frame"></select></label>
+        </div>
+        <fieldset class="field">
+          <legend>Characters in this shot</legend>
+          <div id="shot-characters" class="chips" role="group" aria-label="Characters in this shot"></div>
+          <p class="hint">Characters named in the prompt are picked up automatically.</p>
+        </fieldset>
+        <details class="drawer" open>
+          <summary>Final prompt preview</summary>
+          <div id="shot-source" class="badges"></div>
+          <pre id="prompt-preview" class="preview" tabindex="0">Compose to preview.</pre>
+          <div id="shot-refs" class="thumbs" aria-label="Reference images sent with this shot"></div>
+          <ul id="shot-warnings" class="warnings"></ul>
+          <div class="row">
+            <button id="btn-copy-shot" class="btn" type="button">Copy this prompt</button>
+            <button id="btn-delete-shot" class="btn btn-danger" type="button">Delete shot</button>
+          </div>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section id="panel-frames" class="panel" aria-labelledby="h-frames" hidden>
+    <div class="panel-head"><h1 id="h-frames">Starting frames</h1></div>
+    <div class="cols">
+      <div class="card">
+        <h2>Film opening frame</h2>
+        <p class="hint">Anchors shot 1. Individual shots can use their own starting frame instead.</p>
+        <div id="opening-slot" class="slot">
+          <button id="drop-opening" class="drop" type="button" data-drop="opening">
+            <span class="drop-title">Drop an image or click to browse</span>
+            <span class="drop-sub">PNG, JPEG or WebP, up to 10 MB</span>
+          </button>
+          <figure id="opening-preview" class="preview-fig" hidden>
+            <div class="frame-box"><img id="opening-img" alt="Opening frame preview"></div>
+            <figcaption><span id="opening-aspect" class="badge"></span><span id="opening-meta" class="mono muted"></span></figcaption>
+            <div class="row">
+              <button id="btn-opening-replace" class="btn" type="button">Replace</button>
+              <button id="btn-opening-clear" class="btn btn-danger" type="button">Clear</button>
+            </div>
+          </figure>
+        </div>
+        <label class="field"><span>Film aspect ratio</span>
+          <select id="target-aspect"></select></label>
+        <label class="check"><input id="chk-chain" type="checkbox">
+          <span>Chain shots: start each shot from the last frame of the previous one</span></label>
+        <p class="hint">A shot with its own starting frame is never chained.</p>
+      </div>
+      <div class="card">
+        <h2>Frame library</h2>
+        <button id="drop-frames" class="drop drop-slim" type="button" data-drop="frames">
+          <span class="drop-title">Add starting frames</span>
+          <span class="drop-sub">Drop several images or click to browse</span>
+        </button>
+        <div id="frame-library" class="library" aria-label="Uploaded starting frames"></div>
+        <p id="frame-empty" class="empty">No starting frames uploaded yet.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-characters" class="panel" aria-labelledby="h-characters" hidden>
+    <div class="panel-head">
+      <h1 id="h-characters">Characters</h1>
+      <button id="btn-char-new" class="btn btn-accent" type="button">+ New character</button>
+    </div>
+    <div class="cols">
+      <div class="card">
+        <h2>Cast</h2>
+        <ul id="char-list" class="cast" aria-label="Characters"></ul>
+        <p id="char-empty" class="empty">No characters yet. Add one to keep faces and outfits consistent.</p>
+      </div>
+      <form id="char-form" class="card" autocomplete="off">
+        <h2 id="char-form-title">New character</h2>
+        <div class="row">
+          <label class="field"><span>Character name</span>
+            <input id="char-name" type="text" maxlength="40" placeholder="Mara" required></label>
+          <label class="field"><span>Role / tag</span>
+            <input id="char-role" type="text" maxlength="40" placeholder="protagonist"></label>
+        </div>
+        <label class="field"><span>Locked visual traits</span>
+          <textarea id="char-traits" rows="4" maxlength="600" placeholder="Short silver hair, sharp cheekbones, olive jacket with a red collar, slim build"></textarea>
+          <span id="traits-count" class="hint mono">0 / 600</span></label>
+        <div class="field">
+          <span class="label">Reference images (face, costume, full body)</span>
+          <button id="drop-char" class="drop drop-slim" type="button" data-drop="character">
+            <span class="drop-title">Add reference images</span>
+            <span class="drop-sub">Up to 5 per character</span>
+          </button>
+          <ul id="char-images" class="char-images"></ul>
+        </div>
+        <details class="drawer">
+          <summary>Character Visual Lock preview</summary>
+          <pre id="lock-preview" class="preview" tabindex="0">Fill in a name to preview.</pre>
+        </details>
+        <div class="row">
+          <button id="btn-char-save" class="btn btn-primary" type="submit">Save character</button>
+          <button id="btn-char-delete" class="btn btn-danger" type="button" hidden>Delete</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section id="panel-pipeline" class="panel" aria-labelledby="h-pipeline" hidden>
+    <div class="panel-head"><h1 id="h-pipeline">Pipeline</h1></div>
+    <ol id="pipeline" class="pipeline" aria-label="Render pipeline"></ol>
+    <div id="pipeline-cards" class="stats"></div>
+    <p class="note">Storyboard and keyframe readiness are computed here. Clip synthesis, audio and subtitles, and the final stitch run in the generator; live progress appears in this view once the generator link is enabled.</p>
+    <a class="btn btn-primary" href="/">Open the generator</a>
+  </section>
+</main>
+
+<div id="action-bar" class="action-bar">
+  <button id="bar-compose" class="btn btn-primary" type="button">Compose</button>
+  <button id="bar-copy" class="btn" type="button">Copy all</button>
+  <a class="btn" href="/">Generator</a>
+</div>
+
+<input id="file-input" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" multiple tabindex="-1">
+
+<dialog id="shortcuts" class="dialog" aria-labelledby="shortcuts-title">
+  <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+  <dl class="keys">
+    <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Compose prompts</dd>
+    <dt><kbd>N</kbd></dt><dd>Add a shot</dd>
+    <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next shot</dd>
+    <dt><kbd>Delete</kbd></dt><dd>Delete the selected shot</dd>
+    <dt><kbd>1</kbd>-<kbd>4</kbd></dt><dd>Storyboard, frames, characters, pipeline</dd>
+    <dt><kbd>I</kbd></dt><dd>Show or hide the inspector</dd>
+    <dt><kbd>G</kbd></dt><dd>Open the generator</dd>
+    <dt><kbd>?</kbd></dt><dd>This help</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close dialogs</dd>
+  </dl>
+  <form method="dialog"><button class="btn btn-primary" type="submit">Close</button></form>
+</dialog>
+
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="/studio/studio.js"></script>
+</body>
+</html>

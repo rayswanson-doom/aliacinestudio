@@ -74,7 +74,7 @@ final class DownloadHandler {
           }
         }
         target.finish();
-        toast(activity, "Saved " + name + " to Downloads/aliacinestudio");
+        toast(activity, "Saved " + name + " to Downloads/AliaCineStudio");
       } catch (Exception e) {
         if (target != null) {
           target.abort();
