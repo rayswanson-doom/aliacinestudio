@@ -1,0 +1,23 @@
+# secrets and local state: never commit
+.env
+.env.*
+!.env.template
+access_token
+*.keystore
+*.jks
+
+# vendored upstream is fetched at the pinned SHA, not committed
+backend/upstream/
+
+# build output
+build/
+dist/
+out/
+__pycache__/
+*.pyc
+mobile/node_modules/
+mobile/android/
+
+# CI/diagnostic output
+smoke-logs/
+audit-report.*
