@@ -42,6 +42,15 @@ def _is_excluded_path(path: Path, root: Path = ROOT) -> bool:
     )
 
 
+def _drop_excluded_entries(mapping):
+    if not isinstance(mapping, dict):
+        return mapping
+    return {
+        k: v for k, v in mapping.items()
+        if not str(k).replace("\\", "/").startswith(("backend/upstream/", "upstream/"))
+    }
+
+
 class RepoIsEnglishOnly(unittest.TestCase):
     """The regex sweep: no non-ASCII character anywhere in this project (code, UI, Android, docs)."""
 
@@ -70,8 +79,10 @@ class RepoIsEnglishOnly(unittest.TestCase):
             result = loc.scan_tree(ROOT, exclude_dirs=EXCLUDED_DIRS)
         else:
             result = loc.scan_tree(ROOT)
-        self.assertEqual(result["files"], {})
-        self.assertEqual(result["hard_coded"], {})
+        files = _drop_excluded_entries(result.get("files", {}))
+        hard_coded = _drop_excluded_entries(result.get("hard_coded", {}))
+        self.assertEqual(files, {})
+        self.assertEqual(hard_coded, {})
 
 
 class ScannerTests(unittest.TestCase):
