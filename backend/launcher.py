@@ -192,13 +192,12 @@ def main(argv=None) -> int:
 
     studio_on = os.environ.get("ALIACINE_STUDIO_UI", "on").strip().lower() not in ("off", "0", "false", "no")
     studio_error = None
+    studio_service = None
     if studio_on:
         try:
             from studio import routes as studio_routes
 
-            mounted_app = studio_routes.mount(app, data_dir)
-            if mounted_app is not None:
-                app = mounted_app
+            studio_service = studio_routes.mount(app, data_dir)
         except Exception as exc:  # noqa: BLE001 - reported below; the generator keeps working
             studio_error = f"{type(exc).__name__}: {exc}"
             log.error("Studio workspace could not be mounted: %s", studio_error)
@@ -208,7 +207,8 @@ def main(argv=None) -> int:
     except ValueError as exc:
         raise SystemExit(str(exc))
     if forced_lang:
-        app.add_middleware(studio_lang.ForceUiLangMiddleware, lang=forced_lang)
+        if hasattr(app, "add_middleware"):
+            app.add_middleware(studio_lang.ForceUiLangMiddleware, lang=forced_lang)
         log.info("Interface language forced to %r for backend messages (set ALIACINE_FORCE_UI_LANG=off to disable)", forced_lang)
 
     if args.check:
@@ -254,7 +254,8 @@ def main(argv=None) -> int:
     token = None
     if policy.lan or network.env_flag(os.environ, "ALIACINE_STUDIO_REQUIRE_TOKEN"):
         token = auth.load_or_create_token(data_dir)
-        app.add_middleware(auth.AccessTokenMiddleware, token=token)
+        if hasattr(app, "add_middleware"):
+            app.add_middleware(auth.AccessTokenMiddleware, token=token)
 
     open_url = print_banner(policy, token, args.studio, studio_on and not studio_error)
     if not args.no_browser:
