@@ -1,0 +1,281 @@
+name: Build Windows exe and Android apk
+
+# Everything (Python, PyInstaller, Node, Capacitor, JDK, Gradle) runs here, never on your machine.
+# Download the results from the run's "Artifacts" section, or from Releases for v* tags.
+on:
+  workflow_dispatch:
+    inputs:
+      repin:
+        description: "Re-pin upstream to its newest commit (otherwise only when upstream.lock is UNPINNED)"
+        type: boolean
+        default: false
+      commit_pin:
+        description: "Commit the resolved upstream.lock back to this branch"
+        type: boolean
+        default: false
+      onefile:
+        description: "Single-file AliaCineStudio.exe (recommended). Untick for a folder build"
+        type: boolean
+        default: true
+      android_cleartext:
+        description: "Allow http:// servers on your LAN in the Android app"
+        type: boolean
+        default: true
+      strict_audit:
+        description: "Fail the build if the upstream audit finds shell=True / os.system"
+        type: boolean
+        default: false
+      strict_english:
+        description: "Fail the build if upstream has hard-coded non-English text outside its language catalogs"
+        type: boolean
+        default: false
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - id: resolve
+        env:
+          REPIN: ${{ inputs.repin }}
+        run: |
+          if [ "$REPIN" = "true" ]; then
+            python scripts/pin_upstream.py
+          else
+            python scripts/pin_upstream.py --if-unpinned
+          fi
+          sha=$(grep '^sha=' upstream.lock | cut -d= -f2)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Upstream pin"
+            echo "agnes-video-generator @ \`$sha\`"
+            echo
+            echo "To make this permanent, commit \`upstream.lock\` (or run this workflow with **commit_pin**)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-lock
+          path: upstream.lock
+
+  commit-pin:
+    if: github.event_name == 'workflow_dispatch' && inputs.commit_pin
+    needs: pin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-lock
+          path: .
+      - env:
+          SHA: ${{ needs.pin.outputs.sha }}
+        run: |
+          if git diff --quiet -- upstream.lock; then echo "upstream.lock already committed"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add upstream.lock
+          git commit -m "Pin upstream to $SHA"
+          git push
+
+  analyze:
+    needs: pin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-lock
+          path: .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Fetch pinned upstream
+        run: python scripts/fetch_upstream.py
+      - name: Install upstream dependencies and test tools
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install -r backend/upstream/requirements.txt httpx
+      - name: Unit tests (includes the FastAPI route tests)
+        run: python -m unittest discover -s tests -t . -v
+      - name: Import every upstream module, mount the Studio, verify FFmpeg and the ffprobe shim (dev mode)
+        env:
+          ALIACINE_STUDIO_HOME: ${{ runner.temp }}/aliacine-home
+        run: python backend/launcher.py --check
+      - name: Audit upstream code (shell use, command construction, paths, ffprobe)
+        env:
+          STRICT: ${{ inputs.strict_audit }}
+        run: |
+          args=""
+          if [ "$STRICT" = "true" ]; then args="--strict"; fi
+          python scripts/audit_upstream.py --out audit-report $args | tail -n 40
+          cat audit-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Localization scan (non-English text, how the UI language is chosen)
+        env:
+          STRICT: ${{ inputs.strict_english }}
+        run: |
+          args=""
+          if [ "$STRICT" = "true" ]; then args="--strict"; fi
+          python scripts/audit_localization.py --out localization-report $args | tail -n 40
+          cat localization-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Dump the upstream API surface (for the Multi-Mirror wiring)
+        env:
+          ALIACINE_STUDIO_HOME: ${{ runner.temp }}/aliacine-api
+        run: |
+          python scripts/dump_api.py --out upstream-api | tail -n 60
+          cat upstream-api.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-reports
+          path: |
+            audit-report.*
+            localization-report.*
+            upstream-api.*
+          if-no-files-found: ignore
+
+  windows-exe:
+    needs: [pin, analyze]
+    runs-on: windows-latest
+    env:
+      # Tags, pushes and PRs always build the single-file exe; manual runs follow the checkbox.
+      ONEFILE: ${{ github.event_name != 'workflow_dispatch' || inputs.onefile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-lock
+          path: .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        shell: pwsh
+        run: |
+          if ($env:ONEFILE -eq "true") { ./packaging/windows/build.ps1 } else { ./packaging/windows/build.ps1 -Folder }
+      - name: Smoke test (no ffmpeg / python / node on PATH)
+        shell: pwsh
+        run: |
+          $exe = if ($env:ONEFILE -eq "true") { "dist\AliaCineStudio.exe" } else { "dist\AliaCineStudio\AliaCineStudio.exe" }
+          ./packaging/windows/smoke_test.ps1 -ExePath $exe -LogDir smoke-logs
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          if ($env:ONEFILE -eq "true") { Copy-Item dist\AliaCineStudio.exe out\ }
+          else { Compress-Archive -Path dist\AliaCineStudio -DestinationPath out\AliaCineStudio-windows.zip }
+          Get-ChildItem out | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AliaCineStudio-windows
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-diagnostics
+          path: |
+            smoke-logs/
+            build/**/warn-*.txt
+          if-no-files-found: ignore
+
+  android-apk:
+    needs: analyze
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Accept Android SDK licenses (SDK is preinstalled on the runner)
+        working-directory: .
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: npm install --no-audit --no-fund
+      - run: npx cap add android
+      - run: npx cap sync android
+      - name: Patch generated project (downloads, LAN http, minSdk)
+        env:
+          IS_DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+          CLEARTEXT: ${{ inputs.android_cleartext }}
+        run: |
+          args=""
+          if [ "$IS_DISPATCH" = "true" ] && [ "$CLEARTEXT" = "false" ]; then args="--no-cleartext"; fi
+          python scripts/prepare_android.py $args
+      - name: Build debug APK
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Name the artifact
+        run: |
+          mkdir -p ../out
+          cp android/app/build/outputs/apk/debug/app-debug.apk ../out/AliaCineStudio-debug.apk
+          ls -l ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AliaCineStudio-android
+          path: out/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-diagnostics
+          path: |
+            mobile/android/app/build/reports/
+            mobile/package-lock.json
+          if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [pin, windows-exe, android-apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AliaCineStudio-windows
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: AliaCineStudio-android
+          path: release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          UPSTREAM_SHA: ${{ needs.pin.outputs.sha }}
+        run: |
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          notes="Windows single-file exe + Android debug APK. Built from agnes-video-generator @ ${UPSTREAM_SHA}."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes"
+          fi
