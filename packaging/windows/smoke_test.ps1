@@ -31,7 +31,7 @@ try {
   $err = Join-Path $tmp "err.txt"
   $proc = Start-Process -FilePath $ExePath -ArgumentList @("--no-browser", "--port", $Port) `
           -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden
-  $base = "[http://127.0.0.1](http://127.0.0.1):$Port"
+  $base = "http://127.0.0.1:$Port"
   $up = $false
   for ($i = 0; $i -lt 120 -and -not $up; $i++) {   # one-file builds unpack first: allow time
     Start-Sleep -Seconds 1
@@ -103,8 +103,12 @@ try {
   # 4. Which ffmpeg did upstream resolve?
   Start-Sleep -Seconds 1
   $logSources = @($out, $err)
-  $studioLog = Join-Path $tmp "logs\studio.log"
-  if (Test-Path $studioLog) { $logSources += $studioLog }
+  $logsSubdir = Join-Path $tmp "logs"
+  $studioLog = Join-Path $logsSubdir "studio.log"
+  $crashLog = Join-Path $logsSubdir "crash.txt"
+  foreach ($extraLog in @($studioLog, $crashLog)) {
+    if (Test-Path $extraLog) { $logSources += $extraLog }
+  }
   $log = ((Get-Content $logSources -Raw -ErrorAction SilentlyContinue) -join "`n")
   if ($log -notmatch "(ffmpeg resolved|FFmpeg:\s+\S+)") { Fail "upstream did not log 'ffmpeg resolved'" }
   if ($log -match "(ffmpeg NOT found|NOT usable)") { Fail "upstream could not find ffmpeg" }
@@ -118,7 +122,7 @@ finally {
   Get-ChildItem $tmp -Filter *.txt -ErrorAction SilentlyContinue | Copy-Item -Destination $LogDir -ErrorAction SilentlyContinue
   $logsSubdir = Join-Path $tmp "logs"
   if (Test-Path $logsSubdir) { Copy-Item (Join-Path $logsSubdir "*") $LogDir -ErrorAction SilentlyContinue }
-  foreach ($f in @($out, $err, (Join-Path $logsSubdir "studio.log"))) {
+  foreach ($f in @($out, $err, (Join-Path $logsSubdir "studio.log"), (Join-Path $logsSubdir "crash.txt"))) {
     if ($f -and (Test-Path $f) -and ((Get-Item $f).Length -gt 0)) {
       Write-Host "--- $(Split-Path $f -Leaf) ---"
       Get-Content $f | ForEach-Object { Write-Host $_ }
