@@ -50,6 +50,7 @@ def _attach_file_logger(log_file: Path) -> None:
         file_handler = logging.FileHandler(log_file, encoding="utf-8")
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        file_handler.addFilter(logging.Filter("aliacine"))  # upstream logs its own records to this file
         root_logger.addHandler(file_handler)
     except Exception as exc:  # noqa: BLE001
         log.warning("Could not attach file logger %s: %s", log_file, exc)
@@ -94,7 +95,7 @@ def parse_args(argv):
 
 
 def prepare_environment(data_dir: Path) -> None:
-    """Work from the per-user data dir so upstream's relative .working_dir/.agnes_config land there."""
+    """Work from the per-user data dir and point upstream's settings and output folders into it."""
     paths.ensure_data_dir(data_dir)
     paths.seed_env_file(data_dir, paths.resource_path(".env.template"))
     os.chdir(data_dir)
@@ -106,6 +107,13 @@ def prepare_environment(data_dir: Path) -> None:
         load_dotenv(data_dir / ".env", override=False)  # real environment variables win
     except ImportError:
         log.warning("python-dotenv missing; .env file ignored")
+    # Upstream keeps its settings (incl. the API key) and videos in folders next to its own code. In the
+    # one-file exe that is a temporary folder Windows deletes on exit, so everything would be lost.
+    # Upstream's own override variables (read in core/config.py) point them at the data dir instead.
+    # A value you set yourself, in the environment or in .env, wins.
+    for name, folder in (("AGNES_CONFIG_DIR", ".agnes_config"), ("AGNES_WORKING_DIR", ".working_dir")):
+        if not os.environ.get(name, "").strip():
+            os.environ[name] = str(data_dir / folder)
     _attach_file_logger(Path(os.environ.get("AGNES_LOG_FILE") or log_path))
 
 

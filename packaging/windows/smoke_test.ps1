@@ -70,7 +70,19 @@ try {
       }
       $caps = Invoke-RestMethod "$base/api/studio/capabilities" -TimeoutSec 10
       if ($caps.brand -ne "AliaCineStudio") { Fail "capabilities brand was '$($caps.brand)'" }
-      $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtjdSP6N4JvYbACy3S9FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQUQBNOrnQlzo3ftqm0Jj5Sf9zEHlPApapd-rWsAHREzkweiTw==")
+
+      # Draw a 64x64 PNG with the built-in drawing library (nothing to corrupt, nothing to download).
+      Add-Type -AssemblyName System.Drawing
+      $bmp = New-Object System.Drawing.Bitmap 64, 64
+      $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+      $gfx.Clear([System.Drawing.Color]::FromArgb(245, 165, 36))
+      $gfx.Dispose()
+      $ms = New-Object System.IO.MemoryStream
+      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $bmp.Dispose()
+      $png = $ms.ToArray()
+      $ms.Dispose()
+
       $hdr = @{ "X-AliaCine-Client" = "studio"; "X-Filename" = "smoke.png" }
       $ref = Invoke-RestMethod "$base/api/studio/references/start_frame" -Method Post -Body $png -ContentType "application/octet-stream" -Headers $hdr -TimeoutSec 15
       if ($ref.width -ne 64 -or $ref.aspect -ne "1:1") {
@@ -95,9 +107,11 @@ try {
     }
     $bundles = @((Split-Path $ExePath)) + @(Get-ChildItem $env:TEMP -Directory -Filter "_MEI*" -ErrorAction SilentlyContinue | ForEach-Object FullName)
     foreach ($b in $bundles) {
-      $leak = Get-ChildItem $b -Recurse -Force -Directory -ErrorAction SilentlyContinue |
-              Where-Object { $_.Name -in @(".working_dir", ".agnes_config") }
-      if ($leak) { Fail "data directory created inside the app bundle: $($leak[0].FullName)" }
+      $leaks = @(Get-ChildItem $b -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Name -in @(".working_dir", ".agnes_config") })
+      if ($leaks.Count -gt 0) {
+        Fail ("data directory created inside the app bundle: " + (($leaks | ForEach-Object FullName) -join ", "))
+      }
     }
   }
   # 4. Which ffmpeg did upstream resolve?
